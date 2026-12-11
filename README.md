@@ -32,6 +32,10 @@
 | `D` | 打印当前录音、电平、削顶、丢帧与电量状态 |
 | `@NAME=<标签>` | 指定下一次录音文件名（如 `@NAME=OEM_01` → `/rec/OEM_01.wav`，重名自动追加序号） |
 | `@PING` | 返回固件版本、采样率与设备状态 |
+| `@LS` | 列出 SD 卡 `/rec` 下所有 WAV 文件及字节数（待机可用） |
+| `@READ=<文件名>,<偏移>,<长度>` | 分块（≤1536 B）Base64 + CRC32 校验无损读取录音文件（推荐，抗 USB-CDC 丢包） |
+| `@GET=<文件名>` | 流式 Base64 + CRC32 导出指定录音文件（待机可用） |
+| `@RM=<文件名>` | 删除 SD 卡 `/rec` 下指定录音文件（待机可用） |
 
 ---
 
@@ -56,7 +60,7 @@ pio device monitor -b 115200
 
 ```text
 cores3-audio-recorder/
-├─ platformio.ini          # PlatformIO CoreS3 (16MB Flash / OPI PSRAM) 配置
+├─ platformio.ini          # PlatformIO CoreS3 (16MB Flash / QSPI PSRAM) 配置
 └─ src/
    ├─ config.h             # CoreS3 ES7210/I2S/SD 引脚与录音参数宏
    ├─ audio_rec.h / .cpp   # ES7210 驱动、I2S_NUM_1 RX、PSRAM 环形缓冲与实时电平/削顶统计

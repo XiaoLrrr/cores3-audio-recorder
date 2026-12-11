@@ -37,3 +37,9 @@ bool sd_wav_close();
 bool        sd_wav_is_open();
 uint32_t    sd_wav_data_bytes();
 const char* sd_wav_current_path();
+
+// 串口免拔卡文件管理 (仅待机时在 Core 1 调用)
+void sd_wav_list_serial();
+bool sd_wav_dump_serial(const char* name_or_path);
+bool sd_wav_read_chunk_serial(const char* args);
+bool sd_wav_remove(const char* name_or_path);

@@ -193,13 +193,15 @@ void loop()
       break;
     case ACT_STATUS: {
       const AudioMeter m = audio_rec_meter();
-      Serial.printf("STATUS,rec=%d,sd=%d,free_mb=%lu,pga=%s,l=%.1f,r=%.1f,clips=%lu,drops=%lu,vbat=%ld\n",
+      Serial.printf("STATUS,rec=%d,sd=%d,free_mb=%lu,pga=%s,l=%.1f,r=%.1f,clips=%lu,drops=%lu,vbat=%ld,psram=%u,ring_kb=%u\n",
                     (int)audio_rec_is_capturing(), (int)s_sd_info.ready,
                     (unsigned long)s_sd_info.free_mb,
                     MIC_GAIN_PRESETS[audio_rec_gain_idx()].label,
                     m.l_dbfs, m.r_dbfs, (unsigned long)m.clip_events,
                     (unsigned long)audio_rec_dropped_bytes(),
-                    (long)M5.Power.getBatteryVoltage());
+                    (long)M5.Power.getBatteryVoltage(),
+                    (unsigned)ESP.getPsramSize(),
+                    (unsigned)(audio_rec_ring_capacity() / 1024U));
       break;
     }
     default:

@@ -7,7 +7,7 @@
 //  参考官方资料: https://docs.m5stack.com/en/core/CoreS3
 //
 //  硬件资源:
-//    - MCU    : ESP32-S3 (16 MB Flash, 8 MB OPI PSRAM)
+//    - MCU    : ESP32-S3 (16 MB Flash, 8 MB QSPI PSRAM)
 //    - Codec  : ES7210 4ch ADC (I2C 0x40 on Internal I2C SDA=12/SCL=11)
 //               MIC1 (Left) + MIC2 (Right) 双硅麦立体声输入
 //    - I2S RX : I2S_NUM_1 (MCK=GPIO0, BCK=GPIO34, WS=GPIO33, DIN=GPIO14)

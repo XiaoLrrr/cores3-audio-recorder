@@ -211,3 +211,220 @@ bool sd_wav_close()
 bool        sd_wav_is_open()      { return s_open; }
 uint32_t    sd_wav_data_bytes()   { return s_data_bytes; }
 const char* sd_wav_current_path() { return s_cur_path; }
+
+// ---- 串口免拔卡文件导出 (@LS / @GET=<file> / @RM=<file>) ----
+static bool resolve_rec_path(const char* in, char* out, size_t out_sz)
+{
+  if (!in || !in[0] || !out || out_sz < 8) return false;
+  if (strstr(in, "..") != nullptr) return false;
+  if (strncmp(in, "/rec/", 5) == 0) {
+    if (!in[5] || strchr(in + 5, '/') != nullptr) return false;
+    snprintf(out, out_sz, "%s", in);
+  } else {
+    if (strchr(in, '/') != nullptr) return false;
+    snprintf(out, out_sz, "/rec/%s", in);
+  }
+  return true;
+}
+
+static uint32_t crc32_update(uint32_t crc, const uint8_t* data, size_t len)
+{
+  crc = ~crc;
+  for (size_t i = 0; i < len; i++) {
+    crc ^= data[i];
+    for (int b = 0; b < 8; b++) {
+      crc = (crc >> 1) ^ (0xEDB88320u & (-(int32_t)(crc & 1u)));
+    }
+  }
+  return ~crc;
+}
+
+static size_t b64_encode(const uint8_t* in, size_t len, char* out)
+{
+  static const char T[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  size_t j = 0;
+  for (size_t i = 0; i < len; i += 3) {
+    const uint32_t a = in[i];
+    const uint32_t b = (i + 1 < len) ? in[i + 1] : 0;
+    const uint32_t c = (i + 2 < len) ? in[i + 2] : 0;
+    const uint32_t v = (a << 16) | (b << 8) | c;
+    out[j++] = T[(v >> 18) & 0x3F];
+    out[j++] = T[(v >> 12) & 0x3F];
+    out[j++] = (i + 1 < len) ? T[(v >> 6) & 0x3F] : '=';
+    out[j++] = (i + 2 < len) ? T[v & 0x3F] : '=';
+  }
+  return j;
+}
+
+static void serial_write_all(const uint8_t* p, size_t n)
+{
+  size_t off = 0;
+  uint32_t stalled = 0;
+  while (off < n) {
+    const size_t w = Serial.write(p + off, n - off);
+    if (w > 0) {
+      off += w;
+      stalled = 0;
+    } else {
+      delay(1);
+      if (++stalled > 2000U) break; // 2s 无主机读取则放弃防止死锁
+    }
+  }
+}
+
+void sd_wav_list_serial()
+{
+  if (!s_sd_ok) {
+    Serial.println("ERR,no_sd");
+    return;
+  }
+  Serial.println("LS,BEGIN");
+  uint32_t count = 0;
+  File dir = SD.open("/rec");
+  if (dir) {
+    File f;
+    while ((f = dir.openNextFile())) {
+      if (!f.isDirectory()) {
+        const char* nm   = f.name();
+        const char* base = strrchr(nm, '/');
+        base = base ? (base + 1) : nm;
+        Serial.printf("FILE,/rec/%s,%lu\n", base, (unsigned long)f.size());
+        count++;
+      }
+      f.close();
+    }
+    dir.close();
+  }
+  Serial.printf("LS,END,count=%lu\n", (unsigned long)count);
+}
+
+bool sd_wav_dump_serial(const char* name_or_path)
+{
+  if (!s_sd_ok) {
+    Serial.println("ERR,no_sd");
+    return false;
+  }
+  char path[96];
+  if (!resolve_rec_path(name_or_path, path, sizeof(path))) {
+    Serial.println("ERR,bad_path");
+    return false;
+  }
+  File f = SD.open(path, FILE_READ);
+  if (!f || f.isDirectory()) {
+    if (f) f.close();
+    Serial.printf("ERR,not_found,%s\n", path);
+    return false;
+  }
+
+  const uint32_t total = (uint32_t)f.size();
+  Serial.printf("GET,BEGIN,path=%s,size=%lu\n", path, (unsigned long)total);
+
+  uint8_t  raw[240];   // 240 字节 = 320 字符 Base64 (3 的倍数, 中间块无填充)
+  char     line[324];
+  uint32_t sent = 0;
+  uint32_t crc  = 0;
+  uint32_t blk  = 0;
+
+  while (true) {
+    const int r = f.read(raw, sizeof(raw));
+    if (r <= 0) break;
+    crc = crc32_update(crc, raw, (size_t)r);
+    const size_t n = b64_encode(raw, (size_t)r, line);
+    line[n] = '\n';
+    serial_write_all((const uint8_t*)line, n + 1);
+    sent += (uint32_t)r;
+    if ((++blk & 0x0Fu) == 0) delay(1); // 每 ~3.8KB 让出 1ms 保证 USB CDC 稳定排空
+  }
+  f.close();
+
+  Serial.flush();
+  delay(20);
+  Serial.printf("GET,END,bytes=%lu,crc32=%08lx\n", (unsigned long)sent, (unsigned long)crc);
+  return (sent == total);
+}
+
+bool sd_wav_read_chunk_serial(const char* args)
+{
+  // args: "<name_or_path>,<offset>,<len>" (len 限 1..1536 字节, 单帧 CRC32 校验防 USB CDC 丢包)
+  if (!s_sd_ok) {
+    Serial.println("ERR,no_sd");
+    return false;
+  }
+  const char* c1 = args ? strchr(args, ',') : nullptr;
+  const char* c2 = c1 ? strchr(c1 + 1, ',') : nullptr;
+  if (!c1 || !c2) {
+    Serial.println("ERR,bad_args");
+    return false;
+  }
+
+  char name_part[80];
+  const size_t nlen = (size_t)(c1 - args);
+  if (nlen == 0 || nlen >= sizeof(name_part)) {
+    Serial.println("ERR,bad_path");
+    return false;
+  }
+  memcpy(name_part, args, nlen);
+  name_part[nlen] = '\0';
+
+  char path[96];
+  if (!resolve_rec_path(name_part, path, sizeof(path))) {
+    Serial.println("ERR,bad_path");
+    return false;
+  }
+
+  const uint32_t offset = (uint32_t)strtoul(c1 + 1, nullptr, 10);
+  uint32_t       req    = (uint32_t)strtoul(c2 + 1, nullptr, 10);
+  if (req == 0 || req > 1536U) req = 1536U;
+
+  File f = SD.open(path, FILE_READ);
+  if (!f || f.isDirectory()) {
+    if (f) f.close();
+    Serial.printf("ERR,not_found,%s\n", path);
+    return false;
+  }
+
+  const uint32_t fsize = (uint32_t)f.size();
+  static uint8_t raw[1536];
+  static char    b64[2056];
+  int got = 0;
+  if (offset < fsize && f.seek(offset)) {
+    got = f.read(raw, req);
+    if (got < 0) got = 0;
+  }
+  f.close();
+
+  const uint32_t crc = crc32_update(0, raw, (size_t)got);
+  const size_t   bl  = b64_encode(raw, (size_t)got, b64);
+  b64[bl] = '\n';
+
+  char hdr[96];
+  const int hl = snprintf(hdr, sizeof(hdr), "CHUNK,%lu,%d,%lu,%08lx,",
+                          (unsigned long)offset, got, (unsigned long)fsize, (unsigned long)crc);
+  serial_write_all((const uint8_t*)hdr, (size_t)hl);
+  serial_write_all((const uint8_t*)b64, bl + 1);
+  Serial.flush();
+  return true;
+}
+
+bool sd_wav_remove(const char* name_or_path)
+{
+  if (!s_sd_ok) {
+    Serial.println("ERR,no_sd");
+    return false;
+  }
+  char path[96];
+  if (!resolve_rec_path(name_or_path, path, sizeof(path))) {
+    Serial.println("ERR,bad_path");
+    return false;
+  }
+  if (!SD.exists(path)) {
+    Serial.printf("ERR,not_found,%s\n", path);
+    return false;
+  }
+  if (SD.remove(path)) {
+    Serial.printf("RM,OK,path=%s\n", path);
+    return true;
+  }
+  Serial.printf("ERR,rm_failed,%s\n", path);
+  return false;
+}

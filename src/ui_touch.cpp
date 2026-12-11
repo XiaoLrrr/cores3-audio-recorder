@@ -21,7 +21,7 @@ static bool hit_test(const RectBtn& b, int x, int y)
 
 void ui_init()
 {
-  M5.Display.setRotation(1); // 320x240 横屏
+  M5.Display.setRotation(0); // CoreS3 ILI9342 原生 320x240 横屏为 rotation=0
   M5.Display.fillScreen(TFT_BLACK);
   M5.Display.setTextColor(TFT_WHITE, TFT_BLACK);
 }
@@ -29,7 +29,7 @@ void ui_init()
 static UiAction poll_serial()
 {
   static bool   in_at  = false;
-  static char   at_buf[48];
+  static char   at_buf[96];
   static size_t at_len = 0;
 
   while (Serial.available()) {
@@ -47,6 +47,18 @@ static UiAction poll_serial()
                         FW_VERSION, (unsigned long)REC_SR, (unsigned)REC_CHANNELS,
                         (int)sd_wav_ready(), (int)audio_rec_is_capturing(),
                         (long)M5.Power.getBatteryVoltage());
+        } else if (strcmp(at_buf, "LS") == 0) {
+          if (audio_rec_is_capturing()) Serial.println("ERR,busy_recording");
+          else                          sd_wav_list_serial();
+        } else if (strncmp(at_buf, "GET=", 4) == 0) {
+          if (audio_rec_is_capturing()) Serial.println("ERR,busy_recording");
+          else                          sd_wav_dump_serial(at_buf + 4);
+        } else if (strncmp(at_buf, "READ=", 5) == 0) {
+          if (audio_rec_is_capturing()) Serial.println("ERR,busy_recording");
+          else                          sd_wav_read_chunk_serial(at_buf + 5);
+        } else if (strncmp(at_buf, "RM=", 3) == 0) {
+          if (audio_rec_is_capturing()) Serial.println("ERR,busy_recording");
+          else                          sd_wav_remove(at_buf + 3);
         }
       } else if (at_len + 1 < sizeof(at_buf)) {
         at_buf[at_len++] = ch;
